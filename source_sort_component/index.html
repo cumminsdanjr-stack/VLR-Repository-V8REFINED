@@ -1,0 +1,63 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+html,body{margin:0;font-family:Arial,sans-serif;background:transparent;color:#17365d}
+#list{display:flex;flex-direction:column;gap:8px;padding:4px}
+.hint{font-size:12px;color:#5c6f82;margin:4px 3px 10px}
+.group{border:1px solid #b8c7d7;border-radius:8px;background:#fff;overflow:visible;box-shadow:0 1px 4px rgba(23,54,93,.10)}
+.group.dragging,.source.dragging{opacity:.42}
+.group-head{display:flex;align-items:center;gap:9px;min-height:48px;padding:5px 11px;background:#e8eef6;font-weight:700;cursor:grab;border-radius:8px 8px 0 0}
+.handle{color:#7a1f3d;font-size:18px}.sources{padding:9px;display:flex;flex-direction:column;gap:0;min-height:50px}
+.source{display:flex;align-items:center;gap:9px;min-height:46px;border:1px solid #d2dce6;border-radius:6px;padding:4px 9px;background:#fff;cursor:grab}
+.source.selected{border-color:#7a1f3d;box-shadow:0 0 0 2px rgba(122,31,61,.18)}
+.label{font-weight:700;min-width:42px}.title{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.source-drop{height:28px;margin:0 3px;border:2px dashed transparent;border-radius:7px;transition:height .12s,background .12s,border-color .12s}
+.source-drop.over{height:58px;background:#dcecff;border-color:#2f80ed}
+.group-drop{height:42px;margin:-5px 2px;border:2px dashed transparent;border-radius:8px;transition:height .12s,background .12s,border-color .12s}
+.group-drop.over{height:72px;background:#f6e4eb;border-color:#7a1f3d}
+</style>
+</head>
+<body>
+<div class="hint">Drag sources into the wide blue zones. Drag footnote headings into the wide burgundy zones.</div>
+<div id="list"></div>
+<script>
+let payload={groups:[],selected:null};
+function send(type,data={}){parent.postMessage({isStreamlitMessage:true,type,...data},'*')}
+function emit(){send('streamlit:setComponentValue',{value:payload})}
+function frameHeight(){send('streamlit:setFrameHeight',{height:Math.min(document.body.scrollHeight+10,1600)})}
+function relabel(){payload.groups.forEach((g,gi)=>g.sources.forEach((s,si)=>{s.label=g.sources.length===1?`${gi+1}`:`${gi+1}.${si+1}`}))}
+function wireSourceDrop(zone,targetGroup,index){
+ zone.ondragover=e=>{if(e.dataTransfer.types.includes('text/source')){e.preventDefault();zone.classList.add('over')}};
+ zone.ondragleave=()=>zone.classList.remove('over');
+ zone.ondrop=e=>{e.preventDefault();e.stopPropagation();zone.classList.remove('over');const raw=e.dataTransfer.getData('text/source');if(!raw)return;const id=JSON.parse(raw).id;let moved=null;payload.groups.forEach(g=>{const i=g.sources.findIndex(s=>s.id===id);if(i>=0)moved=g.sources.splice(i,1)[0]});if(!moved)return;const target=payload.groups.find(g=>g.group_id===targetGroup.group_id);target.sources.splice(Math.min(index,target.sources.length),0,moved);payload.groups=payload.groups.filter(g=>g.sources.length);relabel();emit();render()};
+}
+function wireGroupDrop(zone,index){
+ zone.ondragover=e=>{if(e.dataTransfer.types.includes('text/group')){e.preventDefault();zone.classList.add('over')}};
+ zone.ondragleave=()=>zone.classList.remove('over');
+ zone.ondrop=e=>{e.preventDefault();zone.classList.remove('over');const id=e.dataTransfer.getData('text/group');if(!id)return;let from=payload.groups.findIndex(g=>g.group_id===id);const moved=payload.groups.splice(from,1)[0];if(from<index)index--;payload.groups.splice(Math.max(0,index),0,moved);relabel();emit();render()};
+}
+function render(){
+ const root=document.getElementById('list');root.innerHTML='';relabel();
+ payload.groups.forEach((g,gi)=>{
+  const groupZone=document.createElement('div');groupZone.className='group-drop';wireGroupDrop(groupZone,gi);root.append(groupZone);
+  const group=document.createElement('div');group.className='group';
+  const head=document.createElement('div');head.className='group-head';head.draggable=true;head.innerHTML=`<span class="handle">☰</span><span>Footnote ${gi+1}</span>`;
+  head.ondragstart=e=>{group.classList.add('dragging');e.dataTransfer.setData('text/group',g.group_id)};head.ondragend=()=>group.classList.remove('dragging');group.append(head);
+  const sources=document.createElement('div');sources.className='sources';
+  g.sources.forEach((s,si)=>{
+   const zone=document.createElement('div');zone.className='source-drop';wireSourceDrop(zone,g,si);sources.append(zone);
+   const row=document.createElement('div');row.className='source'+(s.id===payload.selected?' selected':'');row.draggable=true;
+   row.innerHTML=`<span class="handle">⋮⋮</span><span class="label">${s.label}</span><span class="title"></span>`;row.querySelector('.title').textContent=s.title;
+   row.onclick=()=>{payload.selected=s.id;emit();render()};row.ondragstart=e=>{e.stopPropagation();row.classList.add('dragging');e.dataTransfer.setData('text/source',JSON.stringify({id:s.id}))};row.ondragend=()=>row.classList.remove('dragging');sources.append(row);
+  });
+  const finalZone=document.createElement('div');finalZone.className='source-drop';wireSourceDrop(finalZone,g,g.sources.length);sources.append(finalZone);group.append(sources);root.append(group);
+ });
+ const last=document.createElement('div');last.className='group-drop';wireGroupDrop(last,payload.groups.length);root.append(last);frameHeight();
+}
+window.addEventListener('message',e=>{if(!e.data||e.data.type!=='streamlit:render')return;const a=e.data.args||{};payload={groups:JSON.parse(JSON.stringify(a.groups||[])),selected:a.selected||null};render()});
+send('streamlit:componentReady',{apiVersion:1});frameHeight();
+</script>
+</body>
+</html>
